@@ -102,6 +102,8 @@ class Engine {
     // utility functions
 
     void trace_eval() const;
+    // Makruk: compare incrementally updated NNUE evaluations with full refreshes
+    void nnue_check(int games, u64 seed) const;
 
     const OptionsMap& get_options() const;
     OptionsMap&       get_options();

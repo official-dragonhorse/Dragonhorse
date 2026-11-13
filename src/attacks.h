@@ -224,24 +224,25 @@ constexpr Bitboard king_attack(Square sq) {
     return b;
 }
 
-constexpr Bitboard pseudo_attacks(PieceType pt, Square sq) {
-    switch (pt)
-    {
-    case PieceType::ROOK :
-    case PieceType::BISHOP :
-        return sliding_attack(pt, sq, 0);
-    case PieceType::QUEEN :
-        return sliding_attack(PieceType::ROOK, sq, 0) | sliding_attack(PieceType::BISHOP, sq, 0);
-    case PieceType::KNIGHT :
-        return knight_attack(sq);
-    case PieceType::KING :
-        return king_attack(sq);
-    default :
-        assert(false);
-        return 0;
-    }
+// Met (QUEEN slot): one step diagonally in any direction
+constexpr Bitboard met_attack(Square sq) {
+    Bitboard b = {};
+    for (int step : {-9, -7, 7, 9})
+        b |= safe_destination(sq, step);
+    return b;
 }
 
+// Khon (BISHOP slot): one step diagonally in any direction or one step straight
+// forward. Unlike every other Makruk piece (but like the Bia) its attacks
+// depend on its color.
+constexpr Bitboard khon_attack(Color c, Square sq) {
+    return met_attack(sq) | safe_destination(sq, c == WHITE ? NORTH : SOUTH);
+}
+
+// Pseudo attacks indexed by piece type. Slots 0 / 1 hold white / black pawn
+// attacks (as in upstream Stockfish). The BISHOP slot holds the union of the
+// white and black Khon attacks and is only a geometric superset: real Khon
+// attacks must be taken from KhonAttacks[color] (see attacks_bb below).
 inline constexpr auto PseudoAttacks = []() constexpr {
     std::array<std::array<Bitboard, SQUARE_NB>, PIECE_TYPE_NB> attacks{};
 
@@ -250,103 +251,77 @@ inline constexpr auto PseudoAttacks = []() constexpr {
         attacks[WHITE][s1] = pawn_attacks_bb<WHITE>(square_bb(s1));
         attacks[BLACK][s1] = pawn_attacks_bb<BLACK>(square_bb(s1));
 
-        attacks[KING][s1]   = pseudo_attacks(KING, s1);
-        attacks[KNIGHT][s1] = pseudo_attacks(KNIGHT, s1);
-        attacks[QUEEN][s1] = attacks[BISHOP][s1] = pseudo_attacks(BISHOP, s1);
-        attacks[QUEEN][s1] |= attacks[ROOK][s1]  = pseudo_attacks(ROOK, s1);
+        attacks[KING][s1]   = king_attack(s1);
+        attacks[KNIGHT][s1] = knight_attack(s1);
+        attacks[QUEEN][s1]  = met_attack(s1);
+        attacks[ROOK][s1]   = sliding_attack(ROOK, s1, 0);
+        attacks[BISHOP][s1] = khon_attack(WHITE, s1) | khon_attack(BLACK, s1);
     }
 
     return attacks;
 }();
 
-inline constexpr auto PawnPushOrAttacks = []() constexpr {
+inline constexpr auto KhonAttacks = []() constexpr {
     std::array<std::array<Bitboard, SQUARE_NB>, COLOR_NB> attacks{};
 
     for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
     {
-        attacks[WHITE][s1] = pawn_single_push_bb(WHITE, square_bb(s1)) | PseudoAttacks[WHITE][s1];
-        attacks[BLACK][s1] = pawn_single_push_bb(BLACK, square_bb(s1)) | PseudoAttacks[BLACK][s1];
+        attacks[WHITE][s1] = khon_attack(WHITE, s1);
+        attacks[BLACK][s1] = khon_attack(BLACK, s1);
     }
 
     return attacks;
 }();
 
-// Returns the pseudo attacks of the given piece type
-// assuming an empty board.
+// Returns the pseudo attacks of the given piece type assuming an empty board.
+// Pawns and Khons need a color.
 template<PieceType Pt>
 inline Bitboard attacks_bb(Square s, Color c = COLOR_NB) {
 
-    assert((Pt != PAWN || c < COLOR_NB) && is_ok(s));
-    return Pt == PAWN ? PseudoAttacks[c][s] : PseudoAttacks[Pt][s];
+    assert(((Pt != PAWN && Pt != BISHOP) || c < COLOR_NB) && is_ok(s));
+    return Pt == PAWN ? PseudoAttacks[c][s] : Pt == BISHOP ? KhonAttacks[c][s] : PseudoAttacks[Pt][s];
 }
 
-// Returns the attacks by the given piece
-// assuming the board is occupied according to the passed Bitboard.
-// Sliding piece attacks do not continue past an occupied square.
+// Returns the attacks by the given color independent piece type assuming the
+// board is occupied according to the passed Bitboard. Only the Rua slides.
 template<PieceType Pt>
 inline Bitboard attacks_bb(Square s, Bitboard occupied) {
 
-    assert(Pt != PAWN && is_ok(s));
+    static_assert(Pt != PAWN && Pt != BISHOP, "Bia/Khon attacks need a color");
+    assert(is_ok(s));
 
+    if constexpr (Pt == ROOK)
+    {
 #ifdef USE_DUAL_HYPERBOLA_QUINT
-    [[maybe_unused]] const auto [bishop, rook] = dual_magic(s).both_attacks_bb(occupied);
-
-    switch (Pt)
-    {
-    case BISHOP :
-        return bishop;
-    case ROOK :
-        return rook;
-    case QUEEN :
-        return bishop | rook;
-    default :
-        return PseudoAttacks[Pt][s];
-    }
+        return dual_magic(s).both_attacks_bb(occupied).second;
 #else
-    switch (Pt)
-    {
-    case BISHOP :
-    case ROOK :
-        return magic(s, Pt).attacks_bb(s, occupied);
-    case QUEEN :
-        return attacks_bb<BISHOP>(s, occupied) | attacks_bb<ROOK>(s, occupied);
-    default :
-        return PseudoAttacks[Pt][s];
-    }
+        return magic(s, ROOK).attacks_bb(s, occupied);
 #endif
+    }
+    else
+        return PseudoAttacks[Pt][s];
 }
 
-inline std::pair<Bitboard, Bitboard> both_attacks_bb(Square s, Bitboard occupied) {
-#ifdef USE_DUAL_HYPERBOLA_QUINT
-    return dual_magic(s).both_attacks_bb(occupied);
-#else
-    return {attacks_bb<BISHOP>(s, occupied), attacks_bb<ROOK>(s, occupied)};
-#endif
-}
+// Returns the attacks by a piece of the given type and color
+inline Bitboard attacks_bb(PieceType pt, Color c, Square s, Bitboard occupied) {
 
-// Returns the attacks by the given piece
-// assuming the board is occupied according to the passed Bitboard.
-// Sliding piece attacks do not continue past an occupied square.
-inline Bitboard attacks_bb(PieceType pt, Square s, Bitboard occupied) {
-
-    assert(pt != PAWN && is_ok(s));
+    assert(is_ok(s));
 
     switch (pt)
     {
+    case PAWN :
+        return PseudoAttacks[c][s];
     case BISHOP :
-        return attacks_bb<BISHOP>(s, occupied);
+        return KhonAttacks[c][s];
     case ROOK :
         return attacks_bb<ROOK>(s, occupied);
-    case QUEEN :
-        return attacks_bb<QUEEN>(s, occupied);
     default :
         return PseudoAttacks[pt][s];
     }
 }
 
 inline Bitboard attacks_bb(Piece pc, Square s, Bitboard occupied) {
-    return type_of(pc) == PAWN ? PseudoAttacks[color_of(pc)][s]
-                               : attacks_bb(type_of(pc), s, occupied);
+    return attacks_bb(type_of(pc), color_of(pc), s, occupied);
 }
 
 }  // namespace Stockfish::Attacks

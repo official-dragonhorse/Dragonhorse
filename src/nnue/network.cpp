@@ -107,6 +107,8 @@ void Network::load(const fs::path& rootDirectory, fs::path evalfilePath, EvalFil
         if (evalFile.current != evalfilePath)
             load_external(directory, evalfilePath, evalFile);
     }
+
+    usable = evalFile.current == evalfilePath;
 }
 
 bool Network::save(const EvalFile& evalFile, const std::optional<fs::path>& filename) const {
@@ -166,26 +168,11 @@ void Network::verify(const std::function<void(std::string_view)>& f,
 
     if (evalFile.current != evalfilePath)
     {
+        // Makruk: no network is required; use the handcrafted evaluation instead
         if (f)
-        {
-            std::string msg1 =
-              "Network evaluation parameters compatible with the engine must be available.";
-            std::string msg2 =
-              "The network file " + evalfilePath.string() + " was not loaded successfully.";
-            std::string msg3 = "The UCI option EvalFile might need to specify the full path, "
-                               "including the directory name, to the network file.";
-            std::string msg4 = "The default net can be downloaded from: "
-                               "https://tests.stockfishchess.org/api/nn/"
-                             + std::string(evalFile.defaultName);
-            std::string msg5 = "The engine will be terminated now.";
-
-            std::string msg = "ERROR: " + msg1 + '\n' + "ERROR: " + msg2 + '\n' + "ERROR: " + msg3
-                            + '\n' + "ERROR: " + msg4 + '\n' + "ERROR: " + msg5 + '\n';
-
-            f(msg);
-        }
-
-        exit(EXIT_FAILURE);
+            f("No Makruk NNUE network loaded (" + evalfilePath.string()
+              + "), using the handcrafted evaluation. Set EvalFile to a Makruk .nnue file.");
+        return;
     }
 
     if (f)

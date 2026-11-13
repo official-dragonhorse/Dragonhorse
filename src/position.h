@@ -19,6 +19,7 @@
 #ifndef POSITION_H_INCLUDED
 #define POSITION_H_INCLUDED
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <deque>
@@ -54,6 +55,14 @@ struct StateInfo {
     int    rule50;
     int    pliesFromNull;
     Square epSquare;
+    // Makruk counting rules (see Position::update_counting()). countingPly is
+    // expressed in plies such that, after a move of the counting (weaker)
+    // side, countingPly / 2 is the count that side announces. The game is a
+    // draw once countingPly > countingLimit (unless checkmate).
+    int   countingPly;
+    int   countingLimit;
+    u8    countingType;  // COUNT_NONE, COUNT_BOARD or COUNT_PIECES
+    Color countingSide;  // the weaker side, which does the counting
 
     // Not copied when making a move (will be recomputed anyhow)
     Key        key;
@@ -66,6 +75,12 @@ struct StateInfo {
     int        repetition;
 };
 
+
+enum CountingType : u8 {
+    COUNT_NONE,
+    COUNT_BOARD,   // Board's honour (no Bia left on the board): count to 64
+    COUNT_PIECES   // Pieces' honour (weaker side has a lone Khun)
+};
 
 // A list to keep track of the position states along the setup moves (from the
 // start position to the position just before the search starts). Needed by
@@ -174,6 +189,10 @@ class Position {
     bool  upcoming_repetition(int ply) const;
     bool  has_repeated() const;
     int   rule50_count() const;
+    int   counting_ply() const;
+    int   counting_limit() const;
+    Color counting_side() const;
+    bool  counting_active() const;
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
     bool  dtz_is_dtm() const;  // Pawnless && (3-men || 4-men-minors-only)
@@ -213,7 +232,9 @@ class Position {
                      DirtyThreats* const dts = nullptr,
                      DirtyPiece* const   dp  = nullptr);
     template<bool AfterMove = false>
-    Key adjust_key50(Key k) const;
+    Key  adjust_key50(Key k) const;
+    void update_counting(bool fromFen);
+    int  draw_clock(bool afterMove = false) const;
 
     // Data members
     std::array<Piece, SQUARE_NB>        board;
@@ -298,6 +319,14 @@ inline Bitboard Position::attacks_by(Color c) const {
     if constexpr (Pt == PAWN)
         return c == WHITE ? pawn_attacks_bb<WHITE>(pieces(WHITE, PAWN))
                           : pawn_attacks_bb<BLACK>(pieces(BLACK, PAWN));
+    else if constexpr (Pt == BISHOP)
+    {
+        Bitboard threats   = 0;
+        Bitboard attackers = pieces(c, Pt);
+        while (attackers)
+            threats |= Attacks::attacks_bb<BISHOP>(pop_lsb(attackers), c);
+        return threats;
+    }
     else
     {
         Bitboard threats   = 0;
@@ -318,9 +347,21 @@ inline Bitboard Position::check_squares(PieceType pt) const { return st->checkSq
 
 inline Key Position::key() const { return adjust_key50(st->key); }
 
+// Makruk has no 50-move rule; the draw pressure instead comes from the
+// counting rules. draw_clock() maps the remaining count onto the familiar
+// 0..100 scale of the 50-move rule counter (100 = the count is exhausted), so
+// that search heuristics written for rule50 keep working.
+inline int Position::draw_clock(bool afterMove) const {
+    if (!st->countingLimit)
+        return 0;
+    int remaining = st->countingLimit - st->countingPly - int(afterMove);
+    return std::clamp(100 - remaining, 0, 100);
+}
+
 template<bool AfterMove>
 inline Key Position::adjust_key50(Key k) const {
-    return st->rule50 < 14 - AfterMove ? k : k ^ make_key((st->rule50 - (14 - AfterMove)) / 8);
+    const int clock = draw_clock(AfterMove);
+    return clock < 14 ? k : k ^ make_key((clock - 14) / 8);
 }
 
 inline Key Position::pawn_key() const { return st->pawnKey; }
@@ -339,7 +380,15 @@ inline Value Position::non_pawn_material() const {
 
 inline int Position::game_ply() const { return gamePly; }
 
-inline int Position::rule50_count() const { return st->rule50; }
+inline int Position::rule50_count() const { return draw_clock(); }
+
+inline int Position::counting_ply() const { return st->countingPly; }
+
+inline int Position::counting_limit() const { return st->countingLimit; }
+
+inline Color Position::counting_side() const { return st->countingSide; }
+
+inline bool Position::counting_active() const { return st->countingLimit != 0; }
 
 inline bool Position::is_chess960() const { return chess960; }
 

@@ -226,6 +226,7 @@ struct InfoShort {
 };
 
 struct InfoFull: InfoShort {
+    Value            rawValue;  // score in internal units (used by gensfen)
     int              selDepth;
     usize            multiPV;
     std::string_view wdl;

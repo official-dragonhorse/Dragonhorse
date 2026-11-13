@@ -28,6 +28,8 @@
 #include <sstream>
 #include <string_view>
 #include <filesystem>
+#include <fstream>
+#include <random>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -156,6 +158,20 @@ void UCIEngine::loop() {
             bench(is);
         else if (token == BenchmarkCommand)
             benchmark(is);
+        else if (token == "gensfen")
+            gensfen(is);
+        else if (token == "nnuecheck")
+        {
+            int games = 20;
+            u64 seed  = 1;
+            std::string t;
+            while (is >> t)
+                if (t == "games")
+                    is >> games;
+                else if (t == "seed")
+                    is >> seed;
+            engine.nnue_check(games, seed);
+        }
         else if (token == "d")
             sync_cout << engine.visualize() << sync_endl;
         else if (token == "eval")
@@ -536,8 +552,9 @@ struct WinRateParams {
 
 WinRateParams win_rate_params(const Position& pos) {
 
+    // Makruk material weights (Bia 1, Met 2, Khon 3, Ma 3, Rua 5): 64 at the start
     int material = pos.count<PAWN>() + 3 * pos.count<KNIGHT>() + 3 * pos.count<BISHOP>()
-                 + 5 * pos.count<ROOK>() + 9 * pos.count<QUEEN>();
+                 + 5 * pos.count<ROOK>() + 2 * pos.count<QUEEN>();
 
     // The fitted model only uses data for material counts in [17, 78], and is anchored at count 58.
     double m = std::clamp(material, 17, 78) / 58.0;
@@ -588,9 +605,10 @@ int UCIEngine::to_cp(Value v, const Position& pos) {
     // (log(1/L - 1) - log(1/W - 1)) / (log(1/L - 1) + log(1/W - 1)).
     // Based on our win_rate_model, this simply yields v / a.
 
-    auto [a, b] = win_rate_params(pos);
-
-    return int(std::round(100 * int(v) / a));
+    // Makruk: no fitted WDL model exists yet (the chess one does not apply),
+    // so report plain centipawns where one Bia is 100.
+    (void) pos;
+    return int(std::round(100.0 * int(v) / PawnValue));
 }
 
 std::string UCIEngine::wdl(Value v, const Position& pos) {
@@ -618,13 +636,11 @@ std::string UCIEngine::move(Move m, bool chess960) {
     Square from = m.from_sq();
     Square to   = m.to_sq();
 
-    if (m.type_of() == CASTLING && !chess960)
-        to = make_square(to > from ? FILE_G : FILE_C, rank_of(from));
-
     std::string move = square(from) + square(to);
 
+    // Promotion to Met, written as in Fairy-Stockfish (e.g. "e5e6m")
     if (m.type_of() == PROMOTION)
-        move += " pnbrqk"[m.promotion_type()];
+        move += " pnsrmk"[m.promotion_type()];
 
     return move;
 }
@@ -641,8 +657,17 @@ Move UCIEngine::to_move(const Position& pos, std::string str) {
     str = to_lower(str);
 
     for (const auto& m : MoveList<LEGAL>(pos))
-        if (str == move(m, pos.is_chess960()))
+    {
+        const std::string ms = move(m, pos.is_chess960());
+        if (str == ms)
             return m;
+
+        // Promotion is compulsory and always to Met, so also accept the bare
+        // move or a 'q' suffix from GUIs that only know chess notation.
+        if (m.type_of() == PROMOTION
+            && (str == ms.substr(0, 4) || str == ms.substr(0, 4) + "q"))
+            return m;
+    }
 
     return Move::none();
 }
@@ -699,6 +724,184 @@ void UCIEngine::terminate_on_critical_error(const std::string& message) {
               << "` failed. Reason: " << message << '\n'
               << sync_endl;
     std::exit(1);
+}
+
+
+// gensfen: self-play training data generation for the NNUE trainer
+// (Makruk-nnue-pytorch). Games are played with the current evaluation
+// (handcrafted if no network is loaded) and every position after the random
+// opening is written in the "plain" text format:
+//   fen <fen>\nmove <uci>\nscore <internal units, side to move>\nply <n>\nresult <1|0|-1>\ne
+// The game result applies all Makruk rules (mate, stalemate, counting,
+// repetition, bare Khuns). Convert to .binpack with the trainer's
+// plain2binpack tool.
+//
+// Usage: gensfen [games N] [nodes N | depth D] [random_plies N] [max_ply N]
+//                [seed N] [output FILE] [resign CP] [opening_limit CP]
+void UCIEngine::gensfen(std::istream& args) {
+    u64         games = 100, nodes = 5000, seed = u64(now());
+    int         depth = 0, randomPlies = 10, maxPly = 400, resign = 3000, openingLimit = 600;
+    int         resignPlies = 6;
+    std::string output = "gensfen.plain", token;
+
+    while (args >> token)
+    {
+        if (token == "games")
+            args >> games;
+        else if (token == "nodes")
+            args >> nodes;
+        else if (token == "depth")
+            args >> depth;
+        else if (token == "random_plies")
+            args >> randomPlies;
+        else if (token == "max_ply")
+            args >> maxPly;
+        else if (token == "seed")
+            args >> seed;
+        else if (token == "output")
+            args >> output;
+        else if (token == "resign")
+            args >> resign;
+        else if (token == "opening_limit")
+            args >> openingLimit;
+    }
+
+    std::ofstream out(output, std::ios::app);
+    if (!out)
+    {
+        sync_cout << "info string gensfen: cannot open " << output << sync_endl;
+        return;
+    }
+
+    Value       lastValue = VALUE_ZERO;
+    std::string bestMove;
+    engine.set_on_update_full([&](const auto& i) { lastValue = i.rawValue; });
+    engine.set_on_iter([](const auto&) {});
+    engine.set_on_update_no_moves([](const auto&) {});
+    engine.set_on_bestmove([&](std::string_view bm, std::string_view) { bestMove = bm; });
+    // Report the network once; every search would repeat it (2 lines per position)
+    engine.verify_network();
+    engine.set_on_verify_network([](const auto&) {});
+
+    std::mt19937_64 rng(seed);
+    u64             written = 0, decisive = 0, drawn = 0;
+    const TimePoint start   = now();
+
+    struct Record {
+        std::string fen, move;
+        Value       score;
+        int         ply;
+        Color       stm;
+    };
+
+    for (u64 g = 0; g < games; ++g)
+    {
+        engine.search_clear();
+
+        StateListPtr states(new std::deque<StateInfo>(1));
+        Position     pos;
+        pos.set(StartFEN, false, &states->back());
+
+        std::vector<std::string> moves;
+        std::vector<Record>      records;
+        std::optional<Color>     winner;
+        bool                     aborted = false;
+        int                      resignCount[COLOR_NB] = {0, 0};
+        const int plies = int(rng() % u64(randomPlies + 1)) + randomPlies / 2;
+
+        for (int ply = 0;; ++ply)
+        {
+            MoveList<LEGAL> legal(pos);
+
+            if (!legal.size())
+            {
+                if (pos.checkers())
+                    winner = ~pos.side_to_move();  // checkmate
+                break;                             // otherwise stalemate: draw
+            }
+
+            // Draws: bare Khuns, exhausted count, threefold repetition, too long
+            if (pos.count<ALL_PIECES>() == 2
+                || (pos.counting_active() && pos.counting_ply() > pos.counting_limit())
+                || pos.state()->repetition < 0 || ply >= maxPly)
+                break;
+
+            Move m;
+            if (ply < plies)
+                m = *(legal.begin() + rng() % legal.size());
+            else
+            {
+                engine.set_position(StartFEN, moves);
+                Search::LimitsType limits;
+                limits.startTime = now();
+                if (depth)
+                    limits.depth = depth;
+                else
+                    limits.nodes = nodes;
+                bestMove.clear();
+                engine.go(limits);
+                engine.wait_for_search_finished();
+
+                m = to_move(pos, bestMove);
+                if (m == Move::none())
+                {
+                    aborted = true;
+                    break;
+                }
+
+                // Skip unbalanced openings
+                if (records.empty() && std::abs(lastValue) > openingLimit)
+                {
+                    aborted = true;
+                    break;
+                }
+
+                records.push_back({pos.fen(), bestMove, lastValue, ply, pos.side_to_move()});
+
+                // Resign adjudication (mate scores are played out)
+                const Color us = pos.side_to_move();
+                if (!is_decisive(lastValue) && std::abs(lastValue) >= resign)
+                {
+                    const Color loser = lastValue < 0 ? us : ~us;
+                    if (++resignCount[loser] >= resignPlies)
+                    {
+                        winner = ~loser;
+                        break;
+                    }
+                }
+                else
+                    resignCount[WHITE] = resignCount[BLACK] = 0;
+            }
+
+            moves.push_back(move(m, false));
+            states->emplace_back();
+            pos.do_move(m, states->back());
+        }
+
+        if (aborted)
+            continue;
+
+        winner ? ++decisive : ++drawn;
+
+        for (const auto& r : records)
+        {
+            const int result = !winner ? 0 : *winner == r.stm ? 1 : -1;
+            out << "fen " << r.fen << "\nmove " << r.move << "\nscore " << r.score << "\nply "
+                << r.ply << "\nresult " << result << "\ne\n";
+        }
+        written += records.size();
+
+        if ((g + 1) % 10 == 0 || g + 1 == games)
+        {
+            const TimePoint elapsed = now() - start + 1;
+            sync_cout << "info string gensfen games " << g + 1 << " positions " << written
+                      << " decisive " << decisive << " drawn " << drawn << " pos/s "
+                      << 1000 * written / elapsed << sync_endl;
+        }
+    }
+
+    out.flush();
+    init_search_update_listeners();
 }
 
 }  // namespace Stockfish

@@ -43,72 +43,31 @@ constexpr std::array<Piece, 12> AllPieces = {
   B_PAWN, B_KNIGHT, B_BISHOP, B_ROOK, B_QUEEN, B_KING,
 };
 
-template<PieceType PT>
-constexpr auto make_piece_indices_type() {
-    static_assert(PT != PieceType::PAWN);
-
-    std::array<std::array<u8, SQUARE_NB>, SQUARE_NB> out{};
-
-    for (Square from = SQ_A1; from <= SQ_H8; ++from)
-    {
-        Bitboard attacks = Attacks::PseudoAttacks[PT][from];
-
-        for (Square to = SQ_A1; to <= SQ_H8; ++to)
-        {
-            out[from][to] = constexpr_popcount(((1ULL << to) - 1) & attacks);
-        }
-    }
-
-    return out;
+// Empty-board attacks of a piece, as used for indexing the threat features.
+// Bia and Khon attacks depend on the color, the others do not.
+constexpr Bitboard index_attacks(Piece pc, Square from) {
+    const Color     c  = color_of(pc);
+    const PieceType pt = type_of(pc);
+    return pt == PAWN   ? Attacks::PseudoAttacks[c][from]
+         : pt == BISHOP ? Attacks::KhonAttacks[c][from]
+                        : Attacks::PseudoAttacks[pt][from];
 }
 
-template<Piece P>
-constexpr auto make_piece_indices_piece() {
-    static_assert(type_of(P) == PieceType::PAWN);
-
-    std::array<std::array<u8, SQUARE_NB>, SQUARE_NB> out{};
-
-    constexpr Color C = color_of(P);
-
-    for (Square from = SQ_A1; from <= SQ_H8; ++from)
-    {
-        Bitboard attacks = Attacks::PseudoAttacks[C][from];
-
-        for (Square to = SQ_A1; to <= SQ_H8; ++to)
-        {
-            out[from][to] = constexpr_popcount(((1ULL << to) - 1) & attacks);
-        }
-    }
-
-    return out;
+// Bia threat features exist only for Bia on ranks 2-7
+constexpr bool has_threat_slots(Piece pc, Square from) {
+    return type_of(pc) != PAWN || (from >= SQ_A2 && from <= SQ_H7);
 }
 
 constexpr auto index_lut2_array() {
-    constexpr auto KNIGHT_ATTACKS = make_piece_indices_type<PieceType::KNIGHT>();
-    constexpr auto BISHOP_ATTACKS = make_piece_indices_type<PieceType::BISHOP>();
-    constexpr auto ROOK_ATTACKS   = make_piece_indices_type<PieceType::ROOK>();
-    constexpr auto QUEEN_ATTACKS  = make_piece_indices_type<PieceType::QUEEN>();
-    constexpr auto KING_ATTACKS   = make_piece_indices_type<PieceType::KING>();
-
     std::array<std::array<std::array<u8, SQUARE_NB>, SQUARE_NB>, PIECE_NB> indices{};
 
-    indices[W_PAWN] = make_piece_indices_piece<W_PAWN>();
-    indices[B_PAWN] = make_piece_indices_piece<B_PAWN>();
-
-    indices[W_KNIGHT] = KNIGHT_ATTACKS;
-    indices[B_KNIGHT] = KNIGHT_ATTACKS;
-
-    indices[W_BISHOP] = BISHOP_ATTACKS;
-    indices[B_BISHOP] = BISHOP_ATTACKS;
-
-    indices[W_ROOK] = ROOK_ATTACKS;
-    indices[B_ROOK] = ROOK_ATTACKS;
-
-    indices[W_QUEEN] = QUEEN_ATTACKS;
-    indices[B_QUEEN] = QUEEN_ATTACKS;
-
-    indices[W_KING] = KING_ATTACKS;
-    indices[B_KING] = KING_ATTACKS;
+    for (Piece pc : AllPieces)
+        for (Square from = SQ_A1; from <= SQ_H8; ++from)
+        {
+            const Bitboard attacks = index_attacks(pc, from);
+            for (Square to = SQ_A1; to <= SQ_H8; ++to)
+                indices[pc][from][to] = constexpr_popcount(((1ULL << to) - 1) & attacks);
+        }
 
     return indices;
 }
@@ -127,18 +86,8 @@ constexpr auto init_threat_offsets() {
         {
             offsets[pieceIdx][from] = cumulativePieceOffset;
 
-            if (type_of(piece) != PAWN)
-            {
-                Bitboard attacks = Attacks::PseudoAttacks[type_of(piece)][from];
-                cumulativePieceOffset += constexpr_popcount(attacks);
-            }
-
-            else if (from >= SQ_A2 && from <= SQ_H7)
-            {
-                Bitboard attacks = (pieceIdx < 8) ? Attacks::PseudoAttacks[WHITE][from]
-                                                  : Attacks::PseudoAttacks[BLACK][from];
-                cumulativePieceOffset += constexpr_popcount(attacks);
-            }
+            if (has_threat_slots(piece, from))
+                cumulativePieceOffset += constexpr_popcount(index_attacks(piece, from));
         }
 
         indices[pieceIdx] = {cumulativePieceOffset, cumulativeOffset};
@@ -153,6 +102,11 @@ constexpr auto helper_offsets = init_threat_offsets().first;
 // Lookup array for indexing threats
 constexpr auto offsets = init_threat_offsets().second;
 
+static_assert(helper_offsets[B_QUEEN].cumulativeOffset
+                  + numValidTargets[B_QUEEN] * helper_offsets[B_QUEEN].cumulativePieceOffset
+                == int(FullThreats::Dimensions),
+              "FullThreats::Dimensions does not match the Makruk threat layout");
+
 constexpr auto init_index_luts() {
     std::array<std::array<std::array<u32, 2>, PIECE_NB>, PIECE_NB> indices{};
 
@@ -164,9 +118,13 @@ constexpr auto init_index_luts() {
             PieceType attackerType = type_of(attacker);
             PieceType attackedType = type_of(attacked);
 
-            int  map           = FullThreats::map[attackerType - 1][attackedType - 1];
-            bool semi_excluded = attackerType == attackedType && (enemy || attackerType != PAWN);
-            IndexType feature  = helper_offsets[attacker].cumulativeOffset
+            int map = FullThreats::map[attackerType - 1][attackedType - 1];
+            // Relations between two pieces of the same type are symmetric (and
+            // are thus only counted once) except between friendly Bia or Khon,
+            // whose attacks depend on the direction of play.
+            bool semi_excluded = attackerType == attackedType
+                              && (enemy || (attackerType != PAWN && attackerType != BISHOP));
+            IndexType feature = helper_offsets[attacker].cumulativeOffset
                               + (color_of(attacked) * (numValidTargets[attacker] / 2) + map)
                                   * helper_offsets[attacker].cumulativePieceOffset;
 
@@ -207,43 +165,22 @@ sf_always_inline IndexType FullThreats::make_index(
 // Get a list of indices for active features in ascending order
 
 void FullThreats::append_active_indices(Color perspective, const Position& pos, IndexList& active) {
-    const Square   ksq                = pos.square<KING>(perspective);
-    const Bitboard occupied           = pos.pieces();
-    const Bitboard pawnTargets        = pos.pieces(KNIGHT, ROOK);
-    const Bitboard minorSliderTargets = pos.pieces(PAWN, KNIGHT, BISHOP, ROOK);
-    const Bitboard queenTargets       = pos.pieces(PAWN, KNIGHT, BISHOP, ROOK, QUEEN);
-
-    auto process_pawn_attacks = [&](Color c, Direction attkDir) {
-        const Bitboard cPawns  = pos.pieces(c, PAWN);
-        Bitboard       attacks = shift(cPawns, attkDir) & pawnTargets;
-        while (attacks)
-        {
-            Square    to       = pop_lsb(attacks);
-            Square    from     = to - attkDir;
-            Piece     attacked = pos.piece_on(to);
-            Piece     attacker = make_piece(c, PAWN);
-            IndexType index    = make_index(perspective, attacker, from, to, attacked, ksq);
-            active.push_back_if_lt(index, Dimensions);
-        }
-    };
-
-    process_pawn_attacks(WHITE, NORTH_EAST);
-    process_pawn_attacks(WHITE, NORTH_WEST);
-
-    process_pawn_attacks(BLACK, SOUTH_WEST);
-    process_pawn_attacks(BLACK, SOUTH_EAST);
+    const Square   ksq         = pos.square<KING>(perspective);
+    const Bitboard occupied    = pos.pieces();
+    const Bitboard occupiedNoK = occupied ^ pos.pieces(KING);
+    const Bitboard pawnTargets = occupiedNoK & ~pos.pieces(PAWN);
 
     for (Color c : {WHITE, BLACK})
     {
-        for (PieceType pt = KNIGHT; pt < KING; ++pt)
+        for (PieceType pt = PAWN; pt < KING; ++pt)
         {
             Piece    attacker = make_piece(c, pt);
             Bitboard bb       = pos.pieces(c, pt);
-            Bitboard targets  = pt == KNIGHT || pt == QUEEN ? queenTargets : minorSliderTargets;
+            Bitboard targets  = pt == PAWN ? pawnTargets : occupiedNoK;
             while (bb)
             {
                 Square   from    = pop_lsb(bb);
-                Bitboard attacks = Attacks::attacks_bb(pt, from, occupied) & targets;
+                Bitboard attacks = Attacks::attacks_bb(attacker, from, occupied) & targets;
                 while (attacks)
                 {
                     Square    to       = pop_lsb(attacks);

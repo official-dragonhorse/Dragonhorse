@@ -1,0 +1,139 @@
+# Makruk-Stockfish (หมากรุกไทย)
+
+**Stockfish 19** ที่ดัดแปลงให้เล่น **หมากรุกไทย (Makruk)** ทั้งกติกา การค้นหา และ NNUE ครบชุดสถาปัตยกรรม SF19
+(HalfKAv2_hm + FullThreats + PP_3Wide) พร้อม network ที่เทรนแล้วฝังอยู่ใน binary
+
+*Stockfish 19 adapted to Makruk (Thai chess): rules, search and a full SF19-style NNUE with an embedded network.
+The network is trained with the companion trainer repository, Makruk-nnue-pytorch.*
+
+## โครงสร้าง (สอง repository)
+
+| repository | เนื้อหา |
+|---|---|
+| **Makruk-Stockfish** (repo นี้) | engine C++, network ที่ฝัง, ชุดทดสอบกติกา และสคริปต์แข่ง |
+| **Makruk-nnue-pytorch** | trainer (PyTorch), เครื่องมือข้อมูล, สคริปต์วนรอบเทรน และสคริปต์สำหรับ RunPod |
+
+สคริปต์ของ trainer ถือว่าสอง repo อยู่ในโฟลเดอร์เดียวกัน (workspace) ส่วนข้อมูลและผลที่สร้างขึ้นไม่อยู่ใน git:
+
+```
+makruk-sf/                  workspace (ไม่ใช่ repo)
+├── Makruk-Stockfish/       repo engine
+├── Makruk-nnue-pytorch/    repo trainer
+├── data/ nets/ runs/ logs/ ข้อมูล self-play, network ที่ export, checkpoint, log
+└── external/               (ไม่บังคับ) Fairy-Stockfish สำหรับเทียบความแข็ง
+```
+
+## กติกาที่ใช้
+
+| หัวข้อ | กติกา |
+|---|---|
+| ตั้งหมาก | `rnsmksnr/8/pppppppp/8/8/PPPPPPPP/8/RNSKMSNR w - - 0 1` ขุนขาว d1 เม็ดขาว e1 / ขุนดำ e8 เม็ดดำ d8 เบี้ยแถว 3 และ 6 |
+| ตัวอักษร FEN | K=ขุน M=เม็ด S=โคน N=ม้า R=เรือ P=เบี้ย (แบบ Fairy-Stockfish; ตัวเล็ก = ฝ่ายดำ) |
+| การเดิน | ขุน 1 ช่องรอบตัว · เม็ด ทแยง 1 ช่อง · โคน ทแยง 1 ช่อง หรือตรงไปข้างหน้า 1 ช่อง · ม้า แบบหมากรุกสากล · เรือ แนวตรงไม่จำกัด · เบี้ย เดินหน้า 1 ช่อง กินทแยงหน้า |
+| ไม่มี | เบี้ยเดิน 2 ช่อง, en passant, การเข้าป้อม |
+| เบี้ยหงาย | เบี้ยถึงแถวที่ 6 ของฝ่ายตน หงายเป็นเม็ดทันที (บังคับ) · UCI เขียน `e5e6m` (รับ `e5e6` หรือ `e5e6q` ด้วย) |
+| อับ | เสมอ |
+| ซ้ำ 3 ครั้ง | เสมอ |
+| ขุนเปล่า vs ขุนเปล่า | เสมอ |
+| ไม่มีกฎ 50 ตา | ใช้กฎการนับแทน |
+| **นับศักดิ์กระดาน** | เมื่อไม่มีเบี้ยคว่ำเหลือบนกระดาน ฝ่ายที่หมากน้อยกว่านับตาเดินของตนเอง 1 → 64 |
+| **นับศักดิ์หมาก** | เมื่อฝ่ายหนึ่งเหลือขุนตัวเดียว (และไม่มีเบี้ยคว่ำ) เริ่มนับจาก จำนวนหมากบนกระดาน + 1 ไปถึง: เรือ 2 = 8, เรือ 1 = 16, โคน 2 = 22, ม้า 2 = 32, โคน 1 = 44, ม้า 1 หรือ มีแต่เม็ด = 64 |
+| การนับ | อัตโนมัติ · หลังฝ่ายนับนับครบ ฝ่ายได้เปรียบยังเดินได้อีก 1 ตาเพื่อรุกจน ถ้าไม่จน = เสมอ · การนับกระดานไม่เริ่มใหม่เมื่อมีการกิน · เปลี่ยนเป็นนับศักดิ์หมากเมื่อเหลือขุนตัวเดียว |
+
+ระหว่างนับ คำสั่ง `d` จะแสดง เช่น `Counting: pieces' honour, counted by black, count 5 of 16`
+และช่อง halfmove ใน FEN จะเก็บค่า "counting ply" (แบบ Fairy-Stockfish) เพื่อให้ `position fen ...` ต่อการนับได้ถูกต้อง
+
+## Build
+
+```bash
+cd src
+make -j profile-build ARCH=apple-silicon      # Mac (Apple Silicon)
+make -j profile-build ARCH=native             # Linux / x86-64 (หรือ ARCH=x86-64-avx2)
+```
+
+network `src/nn-544da3f84316.nnue` (ชื่อตรงกับ `EvalFileDefaultName` ใน `src/evaluate.h`) จะถูกฝังเข้า binary
+อัตโนมัติ ถ้าไม่มีไฟล์นี้ engine จะใช้ **handcrafted evaluation** แทน หรือกำหนด network เองได้ด้วย
+`setoption name EvalFile value /path/net.nnue`
+
+ใช้กับ GUI แบบ UCI ได้ทันที (ชื่อ `Makruk-Stockfish 19`, มี option `UCI_Variant = makruk`)
+คะแนน `cp` = ร้อยเท่าของเบี้ย 1 ตัว
+
+### คำสั่งเพิ่มเติม
+
+| คำสั่ง | ความหมาย |
+|---|---|
+| `gensfen games N nodes K [depth D] [random_plies R] [max_ply M] [seed S] [output F]` | self-play สร้างข้อมูลเทรน (รูปแบบ plain) ใช้กติกาครบทุกข้อตัดสินผล |
+| `nnuecheck [games N] [seed S]` | เทียบค่า NNUE ที่อัปเดตแบบ incremental กับคำนวณใหม่ทั้งหมด |
+| `d` | แสดงกระดาน + สถานะการนับ |
+| `go perft N` | นับจำนวนตาเดิน |
+
+## Network
+
+### ปัจจุบัน: `nn-544da3f84316.nnue` (v2, ฝังอยู่ใน binary)
+
+- ข้อมูล: self-play 99.76M ตำแหน่งด้วย net v1 (5,000 nodes/ตา) + 10.08M ตำแหน่งรุ่นแรก (handcrafted eval)
+- เทรน: 200 epoch × 20M ตำแหน่ง บน RTX 3080 Ti (CUDA) ประมาณ 1.5 ชม., λ = 0.8
+- v2 vs v1: **+297 =90 −13 (85.5%, ≈ +308 Elo, 95% ≈ +275..+347)** 400 เกม ที่ 20,000 nodes/ตา
+- bench: 540383 nodes, ~2.25M nodes/s ต่อ thread (Apple M5); perft 5 = 6223994; `nnuecheck` 0 mismatches
+
+### รุ่นก่อน: `nn-6025e95fd9fe.nnue` (v1)
+
+- self-play 10.08M ตำแหน่งด้วย handcrafted eval, เทรน 8 epoch × 5M บน Mac M5 (MPS)
+- v1 vs handcrafted eval: +75 =17 −8 (83.5%, ≈ +280 Elo)
+
+### เทียบกับ Fairy-Stockfish
+
+Fairy-Stockfish (commit 4e3d014) + net `makruk-a8c621e24a8c.nnue` จาก <https://fairy-stockfish.github.io/nnue/>,
+200 เกมต่อแบบ, Threads 1, ผู้ตัดสิน Python อิสระ (`tests/match_fairy.sh`):
+
+| เงื่อนไข | Makruk-SF v2 vs Fairy-SF | Elo (95%) |
+|---|---|---|
+| 20,000 nodes/ตา | +19 =79 −102 (29.2%) | −153 (−194..−117) |
+| 100 ms/ตา | +15 =106 −79 (34.0%) | −115 (−149..−84) |
+
+ความเร็วใกล้กัน (ของเรา ~1.9M nps, Fairy-SF ~1.6M nps) ช่องว่างหลักอยู่ที่คุณภาพ network
+
+## สิ่งที่แก้ใน engine (สรุป)
+
+- `types.h` ค่าหมาก: เบี้ย 208, เม็ด 430, โคน 640, ม้า 700, เรือ 1120 (หน่วยภายใน) ใช้ช่องชนิดหมากเดิม
+  (PAWN=เบี้ย, KNIGHT=ม้า, BISHOP=โคน, ROOK=เรือ, QUEEN=เม็ด, KING=ขุน)
+- `attacks.h/.cpp` ตารางการเดินโคน (ขึ้นกับสี) เม็ด และเรือ (slider ตัวเดียว)
+- `movegen.cpp` เบี้ยเดิน 1 ช่อง หงายแถว 6 เป็นเม็ดเท่านั้น ไม่มี castling/e.p.
+- `position.cpp` FEN, การรุก, pin เฉพาะเรือ, SEE ตามลำดับค่าหมากไทย, กฎการนับ (`update_counting`), เสมอ (`is_draw`),
+  การอัปเดต threat features แบบ incremental (มีแค่เรือที่ถูกบัง/เปิดทาง)
+- `evaluate.cpp` handcrafted eval สำหรับ bootstrap + ลดคะแนนเมื่อการนับใกล้หมด; ใช้ handcrafted เมื่อไม่มี network
+- NNUE features: `FullThreats` เขียนใหม่ (34,944 features: ทุกตัวที่ไม่ใช่ขุนคุกคามทุกตัวที่ไม่ใช่ขุน ยกเว้นเบี้ย-เบี้ย),
+  `PP_3Wide` และ `HalfKAv2_hm` ใช้ layout เดิม hash ใหม่
+- `uci.cpp` คำสั่ง `gensfen` และ `nnuecheck`, รูปแบบตาเดินหงายเบี้ย `m`
+- ปิด Syzygy tablebases (เป็นของหมากรุกสากล); `scripts/net.sh` ไม่ดาวน์โหลด network ของหมากรุกสากล
+
+## ทดสอบ
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `tests/makruk_ref.py` | ตัวสร้างตาเดิน + กติกาการนับแบบ Python อิสระ (`python3 tests/makruk_ref.py perft 4`) |
+| `tests/counting_check.py` | เทียบสถานะการนับของ engine กับ `makruk_ref.py` ทีละตำแหน่ง |
+| `tests/makruk_match.py` | แข่ง engine สองตัว โดย `makruk_ref.py` ตรวจทุกตาเดินและตัดสินผล |
+| `tests/match_fairy.sh` | แข่งกับ Fairy-Stockfish (`bash tests/match_fairy.sh 200 "movetime 100"`; ดูวิธีเตรียม Fairy-SF ที่หัวไฟล์) |
+
+ผลการตรวจสอบที่ทำแล้ว:
+
+| ทดสอบ | ผล |
+|---|---|
+| perft จากตำแหน่งเริ่ม 1–5 | 23 / 529 / 12,012 / 273,026 / 6,223,994 (ตรงกับ Fairy-Stockfish) |
+| perft เทียบ `makruk_ref.py` | 360 ตำแหน่งสุ่ม (133 มีเบี้ยใกล้หงาย) ลึก 3–4: ต่าง 0 |
+| สถานะการนับเทียบ `makruk_ref.py` | 300 เกม 67,794 ตำแหน่ง: ต่าง 0 |
+| debug build (assert ทุกตา) bench | ผ่าน |
+| NNUE engine เทียบ PyTorch (`makruk_cross_check.py` ใน trainer) | ต่างเฉลี่ย 0.46 สูงสุด 0.94 หน่วยภายใน |
+| NNUE incremental เทียบคำนวณใหม่ (`nnuecheck`) | สุ่ม net 62,992 ครั้ง + net v1 21,535 ครั้ง + net v2 4,292 ครั้ง: ต่าง 0 |
+| เกมแข่งเต็มเกม (`tests/makruk_match.py`) | มากกว่า 1,000 เกม (รวมกับ Fairy-Stockfish) ทุกตาถูกกติกา จบด้วยรุก/อับ/นับครบ/ซ้ำ/ขุนเปล่า ถูกต้อง |
+
+## ข้อจำกัดที่ควรทราบ
+
+- คะแนน `cp` = 100 ต่อเบี้ย 1 ตัว (ยังไม่มี WDL model ของหมากรุกไทย; `UCI_ShowWDL` ยังใช้ค่าของหมากรุกสากล)
+- เมื่อตั้งตำแหน่งด้วย FEN ระหว่างการนับ ต้องใส่ counting ply ในช่อง halfmove (ถ้าใส่ 0 จะเริ่มนับใหม่จากตำแหน่งนั้น)
+- PSQT ของ network เป็น 0 (trainer รุ่นนี้ไม่มี PSQT) ค่าประเมินทั้งหมดมาจาก layer stacks
+
+## License
+
+GPL v3 เหมือน Stockfish ต้นฉบับ (ดู `Copying.txt`)

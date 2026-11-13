@@ -35,7 +35,8 @@ class Score;
 enum Square : u8;
 using Value = int;
 
-constexpr auto StartFEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+// Makruk start position (Fairy-Stockfish FEN letters)
+constexpr auto StartFEN = "rnsmksnr/8/pppppppp/8/8/PPPPPPPP/8/RNSKMSNR w - - 0 1";
 
 class UCIEngine {
    public:
@@ -65,6 +66,7 @@ class UCIEngine {
     void go(std::istringstream& is);
     void bench(std::istream& args);
     void benchmark(std::istream& args);
+    void gensfen(std::istream& args);
     void position(std::istringstream& is);
     void setoption(std::istringstream& is);
     u64  perft(const Search::LimitsType&);

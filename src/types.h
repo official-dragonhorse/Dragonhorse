@@ -193,14 +193,16 @@ constexpr Value mate_in(int ply) { return VALUE_MATE - ply; }
 
 constexpr Value mated_in(int ply) { return -VALUE_MATE + ply; }
 
+// Makruk (Thai chess) piece values. The chess piece type slots are reused:
+//   PAWN = Bia, KNIGHT = Ma, BISHOP = Khon, ROOK = Rua, QUEEN = Met, KING = Khun.
 // In the code, we make the assumption that these values
 // are such that non_pawn_material() can be used to uniquely
 // identify the material on the board.
 constexpr Value PawnValue   = 208;
-constexpr Value KnightValue = 781;
-constexpr Value BishopValue = 825;
-constexpr Value RookValue   = 1276;
-constexpr Value QueenValue  = 2538;
+constexpr Value KnightValue = 700;
+constexpr Value BishopValue = 640;
+constexpr Value RookValue   = 1120;
+constexpr Value QueenValue  = 430;
 
 
 // clang-format off
@@ -216,6 +218,13 @@ enum Piece : u8 {
     B_PAWN = PAWN + 8, B_KNIGHT, B_BISHOP, B_ROOK, B_QUEEN, B_KING,
     PIECE_NB = 16
 };
+// Makruk names for the reused chess piece type slots
+constexpr PieceType BIA  = PAWN;
+constexpr PieceType MA   = KNIGHT;
+constexpr PieceType KHON = BISHOP;
+constexpr PieceType RUA  = ROOK;
+constexpr PieceType MET  = QUEEN;
+constexpr PieceType KHUN = KING;
 // clang-format on
 
 constexpr Value PieceValue[PIECE_NB] = {
@@ -434,7 +443,8 @@ enum MoveType : u16 {
 // bit  6-11: origin square (from 0 to 63)
 // bit 12-13: promotion piece type - 2 (from KNIGHT-2 to QUEEN-2)
 // bit 14-15: special move flag: promotion (1), en passant (2), castling (3)
-// NOTE: en passant bit is set only when a pawn can be captured
+// In Makruk only promotions to Met (QUEEN slot) exist; en passant and
+// castling are never generated.
 //
 // Special cases are Move::none() and Move::null(). We can sneak these in because
 // in any normal move the destination square and origin square are always different,

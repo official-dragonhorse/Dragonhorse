@@ -81,6 +81,10 @@ class Network {
     void load_external(const std::filesystem::path&, const std::filesystem::path&, EvalFile&);
     void load_internal(EvalFile&);
 
+    // Makruk: false when no compatible network is loaded; the engine then
+    // falls back to its handcrafted evaluation (see Eval::evaluate()).
+    bool is_usable() const { return usable; }
+
    private:
     void initialize();
 
@@ -100,6 +104,7 @@ class Network {
     NetworkArchitecture network[LayerStacks];
 
     bool initialized = false;
+    bool usable      = false;
 
     // Hash value of evaluation function structure
     static constexpr u32 hash =

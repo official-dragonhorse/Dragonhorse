@@ -29,18 +29,19 @@ class Position;
 
 namespace Stockfish::Eval::NNUE::Features {
 
-// Pawn diagonal threats only target knights and rooks (pawn-pawn relationships
-// are handled by the PP_3Wide feature set), so pawns have 4 valid targets.
-static constexpr int numValidTargets[PIECE_NB] = {0, 4, 10, 8, 8, 10, 0, 0,
-                                                  0, 4, 10, 8, 8, 10, 0, 0};
+// Makruk threat features. Every non-Khun piece threatens every non-Khun piece,
+// except that Bia-Bia relations are handled by the PP_3Wide feature set. So a
+// Bia has 4 target types (Ma, Khon, Rua, Met) of 2 colors, the others 5 types.
+static constexpr int numValidTargets[PIECE_NB] = {0, 8, 10, 10, 10, 10, 0, 0,
+                                                  0, 8, 10, 10, 10, 10, 0, 0};
 
 class FullThreats {
    public:
     // Hash value embedded in the evaluation file
-    static constexpr u32 HashValue = 0x2e6b9d04u;
+    static constexpr u32 HashValue = 0x4d4b5401u;  // "MKT" Makruk threats v1
 
     // Number of feature dimensions
-    static constexpr IndexType Dimensions = 59808;
+    static constexpr IndexType Dimensions = 34944;
 
     // clang-format off
     // Orient a square according to perspective (rotates by 180 for black)
@@ -55,11 +56,12 @@ class FullThreats {
         SQ_A1, SQ_A1, SQ_A1, SQ_A1, SQ_H1, SQ_H1, SQ_H1, SQ_H1,
     };
 
+    // Target slot by [attacker type][attacked type] (types: Bia, Ma, Khon, Rua, Met, Khun)
     static constexpr int map[PIECE_TYPE_NB-2][PIECE_TYPE_NB-2] = {
-      {-1,  0, -1,  1, -1, -1},
+      {-1,  0,  1,  2,  3, -1},
       { 0,  1,  2,  3,  4, -1},
-      { 0,  1,  2,  3, -1, -1},
-      { 0,  1,  2,  3, -1, -1},
+      { 0,  1,  2,  3,  4, -1},
+      { 0,  1,  2,  3,  4, -1},
       { 0,  1,  2,  3,  4, -1},
       {-1, -1, -1, -1, -1, -1}
     };

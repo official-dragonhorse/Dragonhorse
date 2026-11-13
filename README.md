@@ -1,3 +1,6 @@
+> **Makruk (Thai chess) port** — this fork plays/trains Makruk. See [README_MAKRUK.md](README_MAKRUK.md) (Thai). Companion repository: Makruk-nnue-pytorch (trainer).
+> **หมากรุกไทย** — ดูรายละเอียดที่ [README_MAKRUK.md](README_MAKRUK.md)
+
 <div align="center">
 
   [![Stockfish][stockfish128-logo]][website-link]

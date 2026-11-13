@@ -20,3 +20,9 @@ tsan.supp
 __pycache__/
 tests/syzygy
 tests/bench_tmp.epd
+
+# Makruk: the embedded network is part of the repository (EvalFileDefaultName in src/evaluate.h)
+!src/nn-*.nnue
+# debug build kept next to the sources
+stockfish-debug
+.DS_Store

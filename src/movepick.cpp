@@ -201,12 +201,13 @@ ExtMove* MovePicker::score(const MoveList<Type>& ml) {
     [[maybe_unused]] Bitboard threatByLesser[KING + 1];
     if constexpr (Type == QUIETS)
     {
+        // Makruk value order: Bia < Met < Khon < Ma < Rua
         threatByLesser[PAWN]   = 0;
-        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = pos.attacks_by<PAWN>(~us);
-        threatByLesser[ROOK] =
-          pos.attacks_by<KNIGHT>(~us) | pos.attacks_by<BISHOP>(~us) | threatByLesser[KNIGHT];
-        threatByLesser[QUEEN] = pos.attacks_by<ROOK>(~us) | threatByLesser[ROOK];
-        threatByLesser[KING]  = 0;
+        threatByLesser[QUEEN]  = pos.attacks_by<PAWN>(~us);
+        threatByLesser[BISHOP] = pos.attacks_by<QUEEN>(~us) | threatByLesser[QUEEN];
+        threatByLesser[KNIGHT] = pos.attacks_by<BISHOP>(~us) | threatByLesser[BISHOP];
+        threatByLesser[ROOK]   = pos.attacks_by<KNIGHT>(~us) | threatByLesser[KNIGHT];
+        threatByLesser[KING]   = 0;
     }
 
     ExtMove* it = cur;

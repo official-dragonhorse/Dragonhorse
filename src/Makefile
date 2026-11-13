@@ -926,6 +926,13 @@ $(shell \
 	fi)
 endef
 
+### Makruk: embed the default network only if it exists (no network is
+### downloadable for Makruk; see ../scripts/net.sh)
+MAKRUK_NET := $(shell grep "define EvalFileDefaultName" evaluate.h | sed 's/.*"\(nn-[a-z0-9]*.nnue\)".*/\1/')
+ifeq ($(wildcard $(MAKRUK_NET)),)
+    CXXFLAGS += -DNNUE_EMBEDDING_OFF
+endif
+
 ifneq ($(filter $(MAKECMDGOALS),help strip install clean net objclean profileclean format config-sanity),$(MAKECMDGOALS))
 _ := $(call cache_file_contents,$(BUILD_SHA_FILE),$(GIT_SHA))
 _ := $(call cache_file_contents,$(BUILD_DATE_FILE),$(BUILD_DATE))

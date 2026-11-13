@@ -32,7 +32,9 @@
 
 #include "evaluate.h"
 #include "misc.h"
+#include "movegen.h"
 #include "nnue/network.h"
+#include "nnue/nnue_accumulator.h"
 #include "nnue/nnue_common.h"
 #include "numa.h"
 #include "perft.h"
@@ -112,6 +114,10 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_Chess960", Option(false));
 
+    // Makruk only. Declared so that GUIs which select variants through this
+    // option (as for Fairy-Stockfish) recognize the engine.
+    options.add("UCI_Variant", Option("makruk var makruk", "makruk"));
+
     options.add("UCI_LimitStrength", Option(false));
 
     options.add("UCI_Elo",
@@ -120,17 +126,13 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_ShowWDL", Option(false));
 
-    options.add(  //
-      "SyzygyPath", Option("", [](const Option& o) {
-          Tablebases::init(o);
-          return std::nullopt;
-      }));
-
+    // Syzygy tablebases are chess-specific and never probed in Makruk; the
+    // options are kept (inert) only because the search code reads them.
     options.add("SyzygyProbeDepth", Option(1, 1, 100));
 
-    options.add("Syzygy50MoveRule", Option(true));
+    options.add("Syzygy50MoveRule", Option(false));
 
-    options.add("SyzygyProbeLimit", Option(7, 0, 7));
+    options.add("SyzygyProbeLimit", Option(0, 0, 0));
 
     options.add(  //
       "EvalFile", Option(EvalFileDefaultName, [this](const Option& o) {
@@ -165,7 +167,7 @@ void Engine::search_clear() {
     threads.clear();
 
     // TODO: does not work with multiple instances
-    Tablebases::init(options["SyzygyPath"]);  // Free mapped files
+    Tablebases::init("");  // Makruk: no tablebases (keeps MaxCardinality at 0)
 }
 
 void Engine::set_on_update_no_moves(std::function<void(const Engine::InfoShort&)>&& f) {
@@ -329,6 +331,82 @@ void Engine::trace_eval() const {
     verify_network();
 
     sync_cout << "\n" << Eval::trace(p, *network) << sync_endl;
+}
+
+void Engine::nnue_check(int games, u64 seed) const {
+    verify_network();
+    if (!network->is_usable())
+    {
+        sync_cout << "info string nnuecheck needs a loaded network" << sync_endl;
+        return;
+    }
+
+    const Eval::NNUE::Network& net = *network;
+    auto stack  = std::make_unique<Eval::NNUE::AccumulatorStack>();
+    auto caches = std::make_unique<Eval::NNUE::AccumulatorCaches>(net);
+
+    u64 rngState = seed | 1;
+    auto rnd     = [&]() {
+        rngState ^= rngState >> 12, rngState ^= rngState << 25, rngState ^= rngState >> 27;
+        return rngState * 2685821657736338717ULL;
+    };
+
+    u64 checks = 0, errors = 0;
+    for (int g = 0; g < games; ++g)
+    {
+        StateListPtr      states(new std::deque<StateInfo>(1));
+        Position          p;
+        std::vector<Move> played;
+        p.set(StartFEN, false, &states->back());
+        stack->reset();
+
+        for (int step = 0; step < 400 && played.size() < 200; ++step)
+        {
+            MoveList<LEGAL> legal(p);
+            if (!legal.size() || p.is_draw(0))
+                break;
+
+            if (!played.empty() && rnd() % 5 == 0)
+            {
+                // Undo a move, as search does when backtracking
+                p.undo_move(played.back());
+                stack->pop();
+                played.pop_back();
+                states->pop_back();
+            }
+            else
+            {
+                const Move m = *(legal.begin() + rnd() % legal.size());
+                states->emplace_back();
+                Dirties& dirties = stack->push();
+                p.do_move(m, states->back(), p.gives_check(m), dirties, nullptr, nullptr);
+                played.push_back(m);
+            }
+
+            if (p.checkers() || rnd() % 3 == 0)
+                continue;
+
+            const auto [incPsqt, incPos] = net.evaluate(p, *stack, *caches);
+
+            auto freshStack  = std::make_unique<Eval::NNUE::AccumulatorStack>();
+            auto freshCaches = std::make_unique<Eval::NNUE::AccumulatorCaches>(net);
+            StateInfo freshState;
+            Position  fresh;
+            fresh.set(p.fen(), false, &freshState);
+            freshStack->reset();
+            const auto [refPsqt, refPos] = net.evaluate(fresh, *freshStack, *freshCaches);
+
+            ++checks;
+            if (incPsqt != refPsqt || incPos != refPos)
+            {
+                if (++errors <= 10)
+                    sync_cout << "info string nnuecheck mismatch " << p.fen() << " incremental "
+                              << incPsqt + incPos << " refresh " << refPsqt + refPos << sync_endl;
+            }
+        }
+    }
+    sync_cout << "info string nnuecheck " << checks << " evaluations, " << errors << " mismatches"
+              << sync_endl;
 }
 
 const OptionsMap& Engine::get_options() const { return options; }
