@@ -159,12 +159,17 @@ Option& Option::operator=(const std::string& v) {
 
     if (type == "combo")
     {
-        OptionsMap         comboMap;  // To have case insensitive compare
+        // defaultValue is "<default> var <choice> var <choice> ...", so the default
+        // appears twice: match the choices case-insensitively instead of building
+        // an OptionsMap, whose add() exits on the duplicate name.
+        bool               valid = false;
         std::string        token;
         std::istringstream ss(defaultValue);
         while (ss >> token)
-            comboMap.add(token, Option());
-        if (!comboMap.count(v) || v == "var")
+            if (token != "var" && !CaseInsensitiveLess()(token, v)
+                && !CaseInsensitiveLess()(v, token))
+                valid = true;
+        if (!valid)
             return *this;
     }
 
