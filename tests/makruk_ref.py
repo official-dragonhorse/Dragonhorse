@@ -41,6 +41,8 @@ class Pos:
                 self.board[sq(f, r)] = ch
                 f += 1
         self.white = parts[1] == "w"
+        # While a count runs, the halfmove field carries the counting ply
+        self.clock = int(parts[4]) if len(parts) > 4 else 0
 
     def fen(self):
         rows = []
@@ -180,14 +182,18 @@ class Game:
     of the engine logic): counting (board's / pieces' honour), threefold
     repetition, stalemate and bare Khun vs bare Khun."""
 
-    def __init__(self, fen=START):
+    def __init__(self, fen=START, mode="auto"):
+        self.mode = mode  # "auto" or "claim" (the engine's CountingMode)
         self.pos = Pos(fen)
         self.count_type = None  # None, "board" or "pieces"
         self.count_side = None  # True = white counts
         self.count_ply = 0
         self.count_limit = 0
         self.history = [self.key()]
-        self.update_counting(from_fen=True)
+        if mode == "auto":
+            self.update_counting(from_fen=True)
+            if self.count_type and self.pos.clock > 0:
+                self.count_ply = self.pos.clock
 
     def key(self):
         return self.pos.fen().split(" ")[0] + (" w" if self.pos.white else " b")
@@ -195,10 +201,23 @@ class Game:
     def pieces(self, white):
         return [p for p in self.pos.board if p is not None and p.isupper() == white]
 
-    def update_counting(self, from_fen=False):
+    def clear_count(self):
+        self.count_type, self.count_side, self.count_ply, self.count_limit = None, None, 0, 0
+
+    def no_count_possible(self):
         b = self.pos.board
-        if any(p in ("P", "p") for p in b if p) or sum(p is not None for p in b) == 2:
-            self.count_type, self.count_ply, self.count_limit = None, 0, 0
+        return any(p in ("P", "p") for p in b) or sum(p is not None for p in b) == 2
+
+    def update_counting(self, from_fen=False):
+        if self.no_count_possible():
+            self.clear_count()
+            return
+        if self.mode == "claim":
+            if self.count_type:
+                if len(self.pieces(not self.count_side)) == 1:
+                    self.clear_count()
+                else:
+                    self.count_ply += 1
             return
         w, k = self.pieces(True), self.pieces(False)
         stm_white = self.pos.white
@@ -207,11 +226,7 @@ class Game:
             if not from_fen and self.count_type == "pieces" and self.count_side == weak_white:
                 self.count_ply += 1
                 return
-            strong = [p.upper() for p in (k if weak_white else w)]
-            r, s, n = strong.count("R"), strong.count("S"), strong.count("N")
-            limit = 8 if r > 1 else 16 if r == 1 else 22 if s > 1 else 32 if n > 1 else 44 if s == 1 else 64
-            self.count_type, self.count_side, self.count_limit = "pieces", weak_white, 2 * limit
-            self.count_ply = 2 * (len(w) + len(k)) + (stm_white == weak_white)
+            self.begin_pieces_count(weak_white)
         else:
             if not from_fen and self.count_type == "board":
                 self.count_ply += 1
@@ -219,8 +234,44 @@ class Game:
             mw = sum(VALUES.get(p.upper(), 0) for p in w)
             mb = sum(VALUES.get(p.upper(), 0) for p in k)
             weak_white = True if mw < mb else False if mb < mw else stm_white
-            self.count_type, self.count_side, self.count_limit = "board", weak_white, 128
-            self.count_ply = 1 if stm_white == weak_white else 0
+            self.begin_board_count(weak_white)
+
+    def begin_pieces_count(self, weak_white):
+        strong = [p.upper() for p in self.pieces(not weak_white)]
+        r, s, n = strong.count("R"), strong.count("S"), strong.count("N")
+        limit = 8 if r > 1 else 16 if r == 1 else 22 if s > 1 else 32 if n > 1 else 44 if s == 1 else 64
+        total = len(self.pieces(True)) + len(self.pieces(False))
+        self.count_type, self.count_side, self.count_limit = "pieces", weak_white, 2 * limit
+        self.count_ply = 2 * total + (self.pos.white == weak_white)
+
+    def begin_board_count(self, weak_white):
+        self.count_type, self.count_side, self.count_limit = "board", weak_white, 128
+        self.count_ply = 1 if self.pos.white == weak_white else 0
+
+    def start_count(self):
+        """Claim mode "countstart" by the side to move; False if not allowed."""
+        if self.mode != "claim" or self.no_count_possible():
+            return False
+        us = self.pos.white
+        mine, theirs = self.pieces(us), self.pieces(not us)
+        if len(mine) == 1:
+            self.begin_pieces_count(us)
+            return True
+
+        def material(ps):
+            return sum(VALUES.get(p.upper(), 0) for p in ps)
+
+        if len(theirs) > 1 and material(mine) <= material(theirs):
+            self.begin_board_count(us)
+            return True
+        return False
+
+    def stop_count(self):
+        """Claim mode "countstop" by the counting side; False if not allowed."""
+        if self.mode != "claim" or not self.count_type or self.count_side != self.pos.white:
+            return False
+        self.clear_count()
+        return True
 
     def play(self, m):
         self.pos.make(m)

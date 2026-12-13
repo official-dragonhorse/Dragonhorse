@@ -1246,7 +1246,7 @@ bool Position::is_draw(int ply) const {
 
 
 // Updates the Makruk counting state after a move (or when a position is set
-// up from FEN). Counting starts automatically:
+// up from FEN). In CountingMode auto, counting starts by itself:
 //  - Board's honour: once no unpromoted Bia is left on the board, the weaker
 //    side counts its own moves from 1 to 64.
 //  - Pieces' honour: once one side has a lone Khun (and no Bia is left), it
@@ -1255,18 +1255,26 @@ bool Position::is_draw(int ply) const {
 //    2 Khon 22, 2 Ma 32, 1 Khon 44, otherwise (1 Ma or only Met) 64.
 // After the counting side announces the final count the stronger side still
 // has one move to give mate; if it fails, the game is drawn.
+// In CountingMode claim nothing starts by itself, see start_count().
 void Position::update_counting(bool fromFen) {
-
-    auto reset = [&]() {
-        st->countingPly   = 0;
-        st->countingLimit = 0;
-        st->countingType  = COUNT_NONE;
-        st->countingSide  = WHITE;
-    };
 
     if (pieces(PAWN) || count<ALL_PIECES>() == 2)
     {
-        reset();
+        reset_counting();
+        return;
+    }
+
+    if (st->countingClaim)
+    {
+        if (!st->countingLimit)
+            return;
+
+        // The count runs on until it is stopped or restarted by the counting
+        // side. It lapses if that side is left facing a lone Khun.
+        if (count<ALL_PIECES>(~st->countingSide) == 1)
+            reset_counting();
+        else
+            ++st->countingPly;
         return;
     }
 
@@ -1284,19 +1292,7 @@ void Position::update_counting(bool fromFen) {
             return;
         }
 
-        const Color strong = ~weak;
-        const int   limit  = count<ROOK>(strong) > 1    ? 8
-                           : count<ROOK>(strong) == 1   ? 16
-                           : count<BISHOP>(strong) > 1  ? 22
-                           : count<KNIGHT>(strong) > 1  ? 32
-                           : count<BISHOP>(strong) == 1 ? 44
-                                                        : 64;
-
-        st->countingType  = COUNT_PIECES;
-        st->countingSide  = weak;
-        st->countingLimit = 2 * limit;
-        // The first move of the weak side is counted as (pieces on board + 1)
-        st->countingPly = 2 * count<ALL_PIECES>() + (sideToMove == weak);
+        begin_pieces_count(weak);
     }
     else
     {
@@ -1307,21 +1303,89 @@ void Position::update_counting(bool fromFen) {
             return;
         }
 
-        const Value wm   = non_pawn_material(WHITE);
-        const Value bm   = non_pawn_material(BLACK);
-        const Color weak = wm < bm ? WHITE : bm < wm ? BLACK : sideToMove;
+        const Value wm = non_pawn_material(WHITE);
+        const Value bm = non_pawn_material(BLACK);
 
-        st->countingType  = COUNT_BOARD;
-        st->countingSide  = weak;
-        st->countingLimit = 2 * 64;
-        // The first move of the weak side is counted as 1
-        st->countingPly = (sideToMove == weak);
+        begin_board_count(wm < bm ? WHITE : bm < wm ? BLACK : sideToMove);
     }
 
     // When a position is set up from FEN while a count is running, the
     // halfmove clock field carries the counting ply (see Position::fen()).
     if (fromFen && st->rule50 > 0)
         st->countingPly = st->rule50;
+}
+
+
+void Position::reset_counting() {
+    st->countingPly   = 0;
+    st->countingLimit = 0;
+    st->countingType  = COUNT_NONE;
+    st->countingSide  = WHITE;
+}
+
+
+void Position::begin_pieces_count(Color weak) {
+    const Color strong = ~weak;
+    const int   limit  = count<ROOK>(strong) > 1    ? 8
+                       : count<ROOK>(strong) == 1   ? 16
+                       : count<BISHOP>(strong) > 1  ? 22
+                       : count<KNIGHT>(strong) > 1  ? 32
+                       : count<BISHOP>(strong) == 1 ? 44
+                                                    : 64;
+
+    st->countingType  = COUNT_PIECES;
+    st->countingSide  = weak;
+    st->countingLimit = 2 * limit;
+    // The first move of the weak side is counted as (pieces on board + 1)
+    st->countingPly = 2 * count<ALL_PIECES>() + (sideToMove == weak);
+}
+
+
+void Position::begin_board_count(Color weak) {
+    st->countingType  = COUNT_BOARD;
+    st->countingSide  = weak;
+    st->countingLimit = 2 * 64;
+    // The first move of the weak side is counted as 1
+    st->countingPly = (sideToMove == weak);
+}
+
+
+// Switches the position to CountingMode claim. The mode is inherited by all
+// positions reached from this one.
+void Position::use_claim_counting() {
+    st->countingClaim = true;
+    reset_counting();
+}
+
+
+// CountingMode claim: the side to move starts (or restarts) a count, before
+// making its move. A lone Khun starts a pieces' honour count; otherwise a
+// board's honour count is started, which the materially stronger side may not
+// do. Returns false if no count may be started.
+bool Position::start_count() {
+    const Color us = sideToMove;
+
+    if (!st->countingClaim || pieces(PAWN) || count<ALL_PIECES>() == 2)
+        return false;
+
+    if (count<ALL_PIECES>(us) == 1)
+        begin_pieces_count(us);
+    else if (count<ALL_PIECES>(~us) > 1 && non_pawn_material(us) <= non_pawn_material(~us))
+        begin_board_count(us);
+    else
+        return false;
+
+    return true;
+}
+
+
+// CountingMode claim: the counting side, on its turn, stops its count
+bool Position::stop_count() {
+    if (!st->countingClaim || !st->countingLimit || st->countingSide != sideToMove)
+        return false;
+
+    reset_counting();
+    return true;
 }
 
 // Return a draw score if a position repeats once earlier but strictly

@@ -1,4 +1,11 @@
-# Makruk-Stockfish (หมากรุกไทย)
+# Dragonhorse NNUE (หมากรุกไทย)
+
+**Dragonhorse NNUE** คือ engine หมากรุกไทยที่ดัดแปลงจาก **Stockfish 19** โดย the Stockfish developers
+(ดู [`AUTHORS`](AUTHORS)) เผยแพร่ภายใต้ GPL v3 ([`Copying.txt`](Copying.txt))
+ชื่อ repo ยังเป็น Makruk-Stockfish
+
+*Dragonhorse NNUE is a modified version of Stockfish 19 (changes made in 2026): Makruk rules including the
+counting rules, search adjustments, a Makruk NNUE, and the `CountingMode` option. See "สิ่งที่แก้ใน engine".*
 
 **Stockfish 19** ที่ดัดแปลงให้เล่น **หมากรุกไทย (Makruk)** ทั้งกติกา การค้นหา และ NNUE ครบชุดสถาปัตยกรรม SF19
 (HalfKAv2_hm + FullThreats + PP_3Wide) พร้อม network ที่เทรนแล้วฝังอยู่ใน binary
@@ -38,7 +45,7 @@ makruk-sf/                  workspace (ไม่ใช่ repo)
 | ไม่มีกฎ 50 ตา | ใช้กฎการนับแทน |
 | **นับศักดิ์กระดาน** | เมื่อไม่มีเบี้ยคว่ำเหลือบนกระดาน ฝ่ายที่หมากน้อยกว่านับตาเดินของตนเอง 1 → 64 |
 | **นับศักดิ์หมาก** | เมื่อฝ่ายหนึ่งเหลือขุนตัวเดียว (และไม่มีเบี้ยคว่ำ) เริ่มนับจาก จำนวนหมากบนกระดาน + 1 ไปถึง: เรือ 2 = 8, เรือ 1 = 16, โคน 2 = 22, ม้า 2 = 32, โคน 1 = 44, ม้า 1 หรือ มีแต่เม็ด = 64 |
-| การนับ | อัตโนมัติ · หลังฝ่ายนับนับครบ ฝ่ายได้เปรียบยังเดินได้อีก 1 ตาเพื่อรุกจน ถ้าไม่จน = เสมอ · การนับกระดานไม่เริ่มใหม่เมื่อมีการกิน · เปลี่ยนเป็นนับศักดิ์หมากเมื่อเหลือขุนตัวเดียว |
+| การนับ | อัตโนมัติ (ค่าเริ่มต้น ดู `CountingMode`) · โคน 1 + ม้า 2 ใช้ลิมิตของม้า 2 (32) · ถ้าจำนวนหมาก + 1 เกินลิมิตแล้ว เสมอทันที · หลังฝ่ายนับนับครบ ฝ่ายได้เปรียบยังเดินได้อีก 1 ตาเพื่อรุกจน ถ้าไม่จน = เสมอ · การนับกระดานไม่เริ่มใหม่เมื่อมีการกิน · เปลี่ยนเป็นนับศักดิ์หมากเมื่อเหลือขุนตัวเดียว |
 
 ระหว่างนับ คำสั่ง `d` จะแสดง เช่น `Counting: pieces' honour, counted by black, count 5 of 16`
 และช่อง halfmove ใน FEN จะเก็บค่า "counting ply" (แบบ Fairy-Stockfish) เพื่อให้ `position fen ...` ต่อการนับได้ถูกต้อง
@@ -55,8 +62,32 @@ network `src/nn-544da3f84316.nnue` (ชื่อตรงกับ `EvalFileDefa
 อัตโนมัติ ถ้าไม่มีไฟล์นี้ engine จะใช้ **handcrafted evaluation** แทน หรือกำหนด network เองได้ด้วย
 `setoption name EvalFile value /path/net.nnue`
 
-ใช้กับ GUI แบบ UCI ได้ทันที (ชื่อ `Makruk-Stockfish 19`, มี option `UCI_Variant = makruk`)
+ใช้กับ GUI แบบ UCI ได้ทันที (ชื่อ `Dragonhorse NNUE`, มี option `UCI_Variant = makruk`)
 คะแนน `cp` = ร้อยเท่าของเบี้ย 1 ตัว
+
+### CountingMode (ใครเป็นคนเริ่มนับ)
+
+`setoption name CountingMode value auto|claim` (ค่าเริ่มต้น `auto`) ตั้งก่อนส่ง `position`
+
+ในโหมด `claim` ไม่มีการนับเกิดขึ้นเอง GUI แทรกคำสั่งไว้ในรายการตาเดิน โดยคำสั่งเป็นของ**ฝ่ายที่กำลังจะเดิน**
+
+```
+position startpos moves ... a1a7 countstart e7f6 a7d7 countstop f6f5 ...
+```
+
+| คำ | ผล | ใช้ได้เมื่อ |
+|---|---|---|
+| `countstart` | เริ่มหรือเริ่มใหม่: ขุนตัวเดียว = ศักดิ์หมาก (จากจำนวนหมาก + 1) นอกนั้น = ศักดิ์กระดาน (จาก 1) | ไม่มีเบี้ยคว่ำ ฝ่ายตรงข้ามไม่ใช่ขุนตัวเดียว (ยกเว้นตนก็เหลือขุนตัวเดียว ซึ่งคือเสมออยู่แล้ว) และหมากไม่เหนือกว่า |
+| `countstop` | เลิกนับ | เป็นฝ่ายที่กำลังนับ |
+
+- นับกระดานแล้วเหลือขุนตัวเดียว: นับกระดานต่อไปจนกว่าจะส่ง `countstart` ใหม่เพื่อเปลี่ยนเป็นนับหมาก
+- ฝ่ายนับไล่กินจนอีกฝ่ายเหลือขุนตัวเดียว: การนับยกเลิก
+- คำสั่งที่ใช้ไม่ได้ถือเป็น error แบบเดียวกับตาเดินผิดกติกา (engine จบการทำงาน)
+- การค้นหาถือสถานะการนับตามที่ได้รับ ไม่สมมติว่าฝ่ายใดจะเริ่มหรือหยุดนับในอนาคต **GUI ต้องเป็นคนตัดสินใจ
+  เริ่มนับแทน engine** เมื่อ engine เป็นฝ่ายหนี
+- ตำแหน่งจาก FEN เริ่มโดยยังไม่นับ
+- GUI ต้องส่ง `position ... moves ...` จากต้นเกมเสมอ (ทั้งสองโหมด) เพราะ FEN ไม่เก็บประวัติการนับและการซ้ำ
+  ในโหมด `auto` การตั้งจาก FEN จะคำนวณลิมิตใหม่จากหมากที่เหลืออยู่
 
 ### คำสั่งเพิ่มเติม
 
@@ -112,7 +143,8 @@ Fairy-Stockfish (commit 4e3d014) + net `makruk-a8c621e24a8c.nnue` จาก <htt
 | สคริปต์ | ใช้ทำอะไร |
 |---|---|
 | `tests/makruk_ref.py` | ตัวสร้างตาเดิน + กติกาการนับแบบ Python อิสระ (`python3 tests/makruk_ref.py perft 4`) |
-| `tests/counting_check.py` | เทียบสถานะการนับของ engine กับ `makruk_ref.py` ทีละตำแหน่ง |
+| `tests/counting_check.py` | เทียบสถานะการนับของ engine กับ `makruk_ref.py` ทีละตำแหน่ง (`ENGINE 300 auto` หรือ `claim`) |
+| `tests/counting_edge.py` | กรณีขอบของการนับและ `CountingMode` เทียบกับค่าที่กำหนดไว้ (`python3 tests/counting_edge.py src/stockfish`) |
 | `tests/makruk_match.py` | แข่ง engine สองตัว โดย `makruk_ref.py` ตรวจทุกตาเดินและตัดสินผล |
 | `tests/match_fairy.sh` | แข่งกับ Fairy-Stockfish (`bash tests/match_fairy.sh 200 "movetime 100"`; ดูวิธีเตรียม Fairy-SF ที่หัวไฟล์) |
 

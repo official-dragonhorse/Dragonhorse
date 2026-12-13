@@ -118,6 +118,14 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     // option (as for Fairy-Stockfish) recognize the engine.
     options.add("UCI_Variant", Option("makruk var makruk", "makruk"));
 
+    // auto: counts start by themselves. claim: the GUI sends countstart and
+    // countstop inside the move list of the position command.
+    options.add(  //
+      "CountingMode", Option("auto var auto var claim", "auto", [this](const Option&) {
+          search_clear();
+          return std::nullopt;
+      }));
+
     options.add("UCI_LimitStrength", Option(false));
 
     options.add("UCI_Elo",
@@ -202,8 +210,18 @@ std::optional<PositionSetError> Engine::set_position(const std::string&         
     if (err.has_value())
         return err;
 
+    if (options["CountingMode"] == "claim")
+        pos.use_claim_counting();
+
     for (const auto& move : moves)
     {
+        if (move == "countstart" || move == "countstop")
+        {
+            if (!(move == "countstart" ? pos.start_count() : pos.stop_count()))
+                return PositionSetError("Illegal counting command: " + move);
+            continue;
+        }
+
         auto m = UCIEngine::to_move(pos, move);
 
         if (m == Move::none())

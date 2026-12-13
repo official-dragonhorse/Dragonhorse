@@ -63,6 +63,7 @@ struct StateInfo {
     int   countingLimit;
     u8    countingType;  // COUNT_NONE, COUNT_BOARD or COUNT_PIECES
     Color countingSide;  // the weaker side, which does the counting
+    bool  countingClaim;  // CountingMode claim: counts start and stop only on request
 
     // Not copied when making a move (will be recomputed anyhow)
     Key        key;
@@ -193,6 +194,9 @@ class Position {
     int   counting_limit() const;
     Color counting_side() const;
     bool  counting_active() const;
+    void  use_claim_counting();
+    bool  start_count();
+    bool  stop_count();
     Value non_pawn_material(Color c) const;
     Value non_pawn_material() const;
     bool  dtz_is_dtm() const;  // Pawnless && (3-men || 4-men-minors-only)
@@ -234,6 +238,9 @@ class Position {
     template<bool AfterMove = false>
     Key  adjust_key50(Key k) const;
     void update_counting(bool fromFen);
+    void reset_counting();
+    void begin_pieces_count(Color weak);
+    void begin_board_count(Color weak);
     int  draw_clock(bool afterMove = false) const;
 
     // Data members

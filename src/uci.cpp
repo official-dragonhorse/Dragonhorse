@@ -775,6 +775,12 @@ void UCIEngine::gensfen(std::istream& args) {
 
     Value       lastValue = VALUE_ZERO;
     std::string bestMove;
+    if (engine.get_options()["CountingMode"] == "claim")
+    {
+        sync_cout << "info string gensfen: requires CountingMode auto" << sync_endl;
+        return;
+    }
+
     engine.set_on_update_full([&](const auto& i) { lastValue = i.rawValue; });
     engine.set_on_iter([](const auto&) {});
     engine.set_on_update_no_moves([](const auto&) {});
