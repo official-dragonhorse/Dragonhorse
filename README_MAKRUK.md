@@ -58,7 +58,7 @@ make -j profile-build ARCH=apple-silicon      # Mac (Apple Silicon)
 make -j profile-build ARCH=native             # Linux / x86-64 (หรือ ARCH=x86-64-avx2)
 ```
 
-network `src/nn-544da3f84316.nnue` (ชื่อตรงกับ `EvalFileDefaultName` ใน `src/evaluate.h`) จะถูกฝังเข้า binary
+network `src/nn-4356eed50219.nnue` (ชื่อตรงกับ `EvalFileDefaultName` ใน `src/evaluate.h`) จะถูกฝังเข้า binary
 อัตโนมัติ ถ้าไม่มีไฟล์นี้ engine จะใช้ **handcrafted evaluation** แทน หรือกำหนด network เองได้ด้วย
 `setoption name EvalFile value /path/net.nnue`
 
@@ -100,19 +100,27 @@ position startpos moves ... a1a7 countstart e7f6 a7d7 countstop f6f5 ...
 
 ## Network
 
-### ปัจจุบัน: `nn-544da3f84316.nnue` (v2, ฝังอยู่ใน binary)
+### ปัจจุบัน: `nn-4356eed50219.nnue` (ฝังอยู่ใน binary)
 
-- ข้อมูล: self-play 99.76M ตำแหน่งด้วย net v1 (5,000 nodes/ตา) + 10.08M ตำแหน่งรุ่นแรก (handcrafted eval)
-- เทรน: 200 epoch × 20M ตำแหน่ง บน RTX 3080 Ti (CUDA) ประมาณ 1.5 ชม., λ = 0.8
-- v2 vs v1: **+297 =90 −13 (85.5%, ≈ +308 Elo, 95% ≈ +275..+347)** 400 เกม ที่ 20,000 nodes/ตา
-- bench: 540383 nodes, ~2.25M nodes/s ต่อ thread (Apple M5); perft 5 = 6223994; `nnuecheck` 0 mismatches
+- โครง: ชั้นแรก (L1) 512, layer stacks 8 ชุด
+- ข้อมูล: ประมาณ 500M ตำแหน่ง (ราว 200M จากครู Fairy-Stockfish + ราว 300M จาก self-play)
+- เทรน: ใหม่จากศูนย์ 600 epoch × 33.3M ตำแหน่ง
+- เทียบกับ net 500M รุ่น L1=1024 (`nn-078d6c0ab7a6`) ชุดละ 1,000 เกม:
+  20,000 nodes/ตา +213 =667 −120 (**+32 Elo**, 95% +20..+45) · 100 ms/ตา +275 =655 −70 (**+72 Elo**, 95% +60..+85)
+- ค่าคงที่ของการค้นหา 46 ตัวจูนด้วย SPSA (100,000 คู่เกม): เทียบค่าเดิม +18 Elo ที่ 100 ms/ตา และ +5 Elo ที่ 400 ms/ตา
+- bench (`bench 16 1 13`): 225280 nodes, ~2.96M nodes/s ต่อ thread (Apple M5); perft 5 = 6223994; `nnuecheck` 0 mismatches
+
+### รุ่นก่อน: `nn-544da3f84316.nnue` (v2)
+
+- self-play 99.76M ตำแหน่งด้วย net v1 + 10.08M ตำแหน่งรุ่นแรก, เทรน 200 epoch × 20M, λ = 0.8
+- v2 vs v1: +297 =90 −13 (85.5%, ≈ +308 Elo) 400 เกม ที่ 20,000 nodes/ตา
 
 ### รุ่นก่อน: `nn-6025e95fd9fe.nnue` (v1)
 
 - self-play 10.08M ตำแหน่งด้วย handcrafted eval, เทรน 8 epoch × 5M บน Mac M5 (MPS)
 - v1 vs handcrafted eval: +75 =17 −8 (83.5%, ≈ +280 Elo)
 
-### เทียบกับ Fairy-Stockfish
+### เทียบกับ Fairy-Stockfish (ผลเก่าของ net v2 ไม่ใช่รุ่นปัจจุบัน)
 
 Fairy-Stockfish (commit 4e3d014) + net `makruk-a8c621e24a8c.nnue` จาก <https://fairy-stockfish.github.io/nnue/>,
 200 เกมต่อแบบ, Threads 1, ผู้ตัดสิน Python อิสระ (`tests/match_fairy.sh`):
@@ -122,7 +130,7 @@ Fairy-Stockfish (commit 4e3d014) + net `makruk-a8c621e24a8c.nnue` จาก <htt
 | 20,000 nodes/ตา | +19 =79 −102 (29.2%) | −153 (−194..−117) |
 | 100 ms/ตา | +15 =106 −79 (34.0%) | −115 (−149..−84) |
 
-ความเร็วใกล้กัน (ของเรา ~1.9M nps, Fairy-SF ~1.6M nps) ช่องว่างหลักอยู่ที่คุณภาพ network
+ตอนนั้นความเร็วใกล้กัน (ของเรา ~1.9M nps, Fairy-SF ~1.6M nps) ช่องว่างหลักอยู่ที่คุณภาพ network
 
 ## สิ่งที่แก้ใน engine (สรุป)
 
@@ -157,7 +165,7 @@ Fairy-Stockfish (commit 4e3d014) + net `makruk-a8c621e24a8c.nnue` จาก <htt
 | สถานะการนับเทียบ `makruk_ref.py` | 300 เกม 67,794 ตำแหน่ง: ต่าง 0 |
 | debug build (assert ทุกตา) bench | ผ่าน |
 | NNUE engine เทียบ PyTorch (`makruk_cross_check.py` ใน trainer) | ต่างเฉลี่ย 0.46 สูงสุด 0.94 หน่วยภายใน |
-| NNUE incremental เทียบคำนวณใหม่ (`nnuecheck`) | สุ่ม net 62,992 ครั้ง + net v1 21,535 ครั้ง + net v2 4,292 ครั้ง: ต่าง 0 |
+| NNUE incremental เทียบคำนวณใหม่ (`nnuecheck`) | สุ่ม net 62,992 ครั้ง + net v1 21,535 ครั้ง + net v2 4,292 ครั้ง + net ปัจจุบัน 42,580 ครั้ง: ต่าง 0 |
 | เกมแข่งเต็มเกม (`tests/makruk_match.py`) | มากกว่า 1,000 เกม (รวมกับ Fairy-Stockfish) ทุกตาถูกกติกา จบด้วยรุก/อับ/นับครบ/ซ้ำ/ขุนเปล่า ถูกต้อง |
 
 ## ข้อจำกัดที่ควรทราบ
